@@ -351,7 +351,7 @@ private fun Labels(
         // (HomeChrome's toSaverClock): laid out at the large size, the digits' advances came out
         // wider than in the carried one, and the spacing grew when this clock took over with the
         // first photo (Google TV, Android 14, issue #1646). With the large clock on Home, its own
-        // cut and tracking (Type.Clock), laid out at 104sp: in the small clock's open tracking the
+        // cut, tracking, and layout size (Type.Clock): in the small clock's open tracking the
         // digits still spread apart a minute in on 2.15, when the first photo came (the reporter's
         // photos, same TV).
         val large = AerialSettings.largeClock

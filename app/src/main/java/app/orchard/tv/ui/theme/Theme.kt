@@ -79,8 +79,9 @@ val InterDisplay = inter(32f)
 
 object Type {
     val Clock = TextStyle(
-        fontFamily = InterDisplay, fontWeight = FontWeight.W700,
-        fontSize = 104.sp, letterSpacing = (-0.04).em, color = Palette.Label,
+        fontFamily = InterDisplay, fontWeight = FontWeight.W600,
+        fontSize = 100.sp, letterSpacing = (-0.025).em, fontFeatureSettings = "tnum",
+        color = Palette.Label,
     )
     /** Over and under the large clock: the date, and the weather. */
     val ClockDate = TextStyle(
