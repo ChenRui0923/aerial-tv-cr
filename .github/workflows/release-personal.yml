@@ -1,0 +1,50 @@
+name: Personal release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag (for example v2.24)
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.AERIAL_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.AERIAL_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AERIAL_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.AERIAL_KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$KEYSTORE_BASE64" && test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+          mkdir -p local
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > local/release.keystore
+          printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > local/signing.properties
+      - name: Build and test
+        run: ./gradlew :app:assembleGuardRelease :app:testGuardReleaseUnitTest
+      - name: Verify version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          APK=app/build/outputs/apk/guard/release/app-guard-release.apk
+          VERSION=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          test "${VERSION%%-*}" = "${TAG#v}"
+          cp "$APK" aerial-guard.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release create "$TAG" aerial-guard.apk --verify-tag --title "$TAG" --generate-notes
