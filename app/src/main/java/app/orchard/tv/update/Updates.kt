@@ -47,9 +47,8 @@ import java.util.Locale
  */
 object Updates {
     private const val TAG = "AerialUpdates"
-    private const val PREFS = "updates"
-    private const val VERSION_URL = "https://aerial.qust.me/download/version.txt"
-    private const val NOTES_URL = "https://aerial.qust.me/download/notes.json"
+    private const val PREFS = "updates_personal"
+    private const val RELEASE_URL = "https://api.github.com/repos/ChenRui0923/aerial-tv-cr/releases/latest"
 
     /**
      * A source that delivers less than [STALL_BYTES] in [STALL_MS] is given up for the next one
@@ -93,7 +92,14 @@ object Updates {
         checker = UpdateCheck(
             scope = scope,
             lastSuccess = { prefs.getLong("checked_at", 0) },
-            read = { withContext(Dispatchers.IO) { read(VERSION_URL) } },
+            read = { withContext(Dispatchers.IO) {
+                try {
+                    org.json.JSONObject(read(RELEASE_URL)).getString("tag_name")
+                } catch (_: java.io.FileNotFoundException) {
+                    // GitHub returns 404 until this repository has its first published release.
+                    current
+                }
+            } },
             save = { latest, checkedAt ->
                 prefs.edit { putString("latest", latest); putLong("checked_at", checkedAt) }
                 available = latest.takeIf { newer(it, current) }
@@ -146,7 +152,14 @@ object Updates {
         if (readingNotes) return
         readingNotes = true
         scope.launch {
-            val json = runCatching { withContext(Dispatchers.IO) { read(NOTES_URL) } }
+            val json = runCatching { withContext(Dispatchers.IO) {
+                val release = org.json.JSONObject(read(RELEASE_URL))
+                val tag = release.getString("tag_name").removePrefix("v")
+                val lines = release.optString("body").lines().map { it.trim() }.filter { it.isNotEmpty() }
+                org.json.JSONObject().put("releases", org.json.JSONArray().put(
+                    org.json.JSONObject().put("v", tag).put("zh", org.json.JSONArray(lines)).put("en", org.json.JSONArray(lines))
+                )).toString()
+            } }
                 .onFailure { Log.i(TAG, "release notes: ${it.javaClass.simpleName}") }.getOrNull()
             readingNotes = false
             val parsed = json?.let { runCatching { ReleaseNotesParser.parse(it, current, latest, zh) }.getOrNull() }
@@ -208,7 +221,7 @@ object Updates {
     }
 
     /** The official package. Copies renamed for one firmware (OPPO, see docs/devices) cannot update from the release. */
-    private const val PACKAGE = "app.orchard.tv"
+    private const val PACKAGE = "app.orchard.tv.designpreview"
 
     /** Whether this copy can update itself from the release at all. */
     fun canInstall(context: Context): Boolean = context.packageName == PACKAGE
@@ -595,10 +608,9 @@ object Updates {
             if (Build.VERSION.SDK_INT < 24) file.setReadable(true, false)
             return verify(context, file)
         }
-        val name = "aerial-${BuildConfig.FLAVOR}.apk"
+        val name = "aerial-guard.apk"
         val sources = listOf(
-            "https://aerial.qust.me/download/$name",
-            "https://github.com/pengchujin/aerial-tv/releases/latest/download/$name",
+            "https://github.com/ChenRui0923/aerial-tv-cr/releases/latest/download/$name",
         )
         for (url in sources) {
             val ok = runCatching { download(url, file) }

@@ -148,6 +148,7 @@ private object ControlCenterWarmed { var done = false }
 private const val CC_WARM_AFTER_MS = 3_000L
 
 private val GridMargin = 56.dp
+private const val SHELF_SCALE = 0.84f
 
 /** The highest the row above may sit once Home has scrolled into the grid: clear of the status pill. */
 private val RowAboveTop = 72.dp
@@ -173,6 +174,10 @@ private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Bo
     val tileH = tileW * 9f / 16f
     val pitchX = tileW + gap
     val pitchY = tileH + 50.dp
+    val shelfTileW = tileW * SHELF_SCALE
+    val shelfTileH = shelfTileW * 9f / 16f
+    val shelfPitchX = pitchX * SHELF_SCALE
+    val shelfMargin = (screenW - shelfPitchX * (columns - 1) - shelfTileW) / 2
 
     /**
      * Extra room under the top row while it is the one in focus, for names on a plate grown to
@@ -185,13 +190,13 @@ private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Bo
      * a grid row where names go between them (no plate, or every name shown), closer on a plate
      * with none. Not the grid's row plus [firstGap]: that stacked two names' room between them.
      */
-    val shelfSecond = if (plate && !plateNames) tileH + ShelfRowGap else pitchY
+    val shelfSecond = shelfTileH + if (plate && !plateNames) ShelfRowGap else 50.dp
 
     /**
      * Two rows, laid from the bottom up: under the second row the plate's margin (and its names'
      * room), or without a plate room for names; then both rows.
      */
-    private val twoRowFit = screenH - (if (plate) PlateMarginBottom + PlatePadV + firstGap else RowNameRoom) - shelfSecond - tileH
+    private val twoRowFit = screenH - (if (plate) PlateMarginBottom + PlatePadV + firstGap else RowNameRoom) - shelfSecond - shelfTileH
 
     /**
      * Top of the large clock: just under the status pill, left or right, in both layouts, as on the
@@ -219,8 +224,8 @@ private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Bo
         peek -> screenH - pitchY - 12.dp - firstGap
         // Nothing peeks under the row, so it goes as low as it fits: the plate as far from the
         // bottom edge as from the sides, or without a plate, room for the focused app's name.
-        plate -> screenH - tileH - (PlateMarginBottom + PlatePadV) - firstGap
-        else -> screenH - tileH - 70.dp
+        plate -> screenH - shelfTileH - (PlateMarginBottom + PlatePadV) - firstGap
+        else -> screenH - shelfTileH - 70.dp
     }
 
     /**
@@ -250,13 +255,17 @@ private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Bo
     /** The rows on the shelf, over the plate: the top row, and in two-row mode the second too. */
     val shelfRows = if (oneRow) 1 else 2
 
+    fun isShelfTile(index: Int, onTop: Boolean) = onTop && index / columns < shelfRows
+
     fun slot(index: Int, onTop: Boolean): Pair<Dp, Dp> {
         val row = index / columns
+        val column = index % columns
         val y = when {
             row == 1 && onTop && shelfRows > 1 -> topRowY + shelfSecond
             else -> topRowY + pitchY * row + if (row > 0 && onTop) firstGap else 0.dp
         }
-        return Pair(margin + pitchX * (index % columns), y)
+        val x = if (isShelfTile(index, onTop)) shelfMargin + shelfPitchX * column else margin + pitchX * column
+        return Pair(x, y)
     }
 
     fun scrollFor(row: Int, rows: Int): Dp {
@@ -708,10 +717,10 @@ fun HomeScreen(
             val plate = if (apps.isEmpty() || !AerialSettings.homePlate) null else with(density) {
                 val second = if (metrics.shelfRows > 1) metrics.shelfSecond else 0.dp
                 Rect(
-                    (metrics.margin - PlatePadH).toPx(),
+                    (metrics.shelfMargin - PlatePadH).toPx(),
                     (metrics.topRowY - PlatePadV).toPx(),
-                    (metrics.margin + metrics.pitchX * (columns - 1) + metrics.tileW + PlatePadH).toPx(),
-                    (metrics.topRowY + metrics.tileH + PlatePadV + metrics.firstGap + second).toPx(),
+                    (metrics.shelfMargin + metrics.shelfPitchX * (columns - 1) + metrics.shelfTileW + PlatePadH).toPx(),
+                    (metrics.topRowY + metrics.shelfTileH + PlatePadV + metrics.firstGap + second).toPx(),
                 )
             }
             // Another wallpaper chosen: nothing shows through until the new one has a frame.
@@ -803,6 +812,7 @@ fun HomeScreen(
                 apps.forEachIndexed { index, app ->
                     key(app.key) {
                         val (x, y) = metrics.slot(index, onTop = !inGrid)
+                        val onShelf = metrics.isShelfTile(index, onTop = !inGrid)
                         val slotPx = with(density) { IntOffset(x.roundToPx(), y.roundToPx()) }
                         val slot = animateIntOffsetAsState(
                             slotPx,
@@ -812,8 +822,8 @@ fun HomeScreen(
                         val saverFade = { ((toSaver.value - 0.05f * (index % columns)) / 0.6f).coerceIn(0f, 1f) }
                         AppTile(
                             app = app,
-                            width = metrics.tileW,
-                            height = metrics.tileH,
+                            width = if (onShelf) metrics.shelfTileW else metrics.tileW,
+                            height = if (onShelf) metrics.shelfTileH else metrics.tileH,
                             focusRequester = requester(app.key),
                             enabled = gridEnabled,
                             moving = moving == app.key,

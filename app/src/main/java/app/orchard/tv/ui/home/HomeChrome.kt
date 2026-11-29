@@ -341,7 +341,7 @@ private fun Pictures(
     ) { bmp ->
         // In "Follow App" mode there is no frosted copy: the app's light is small and soft
         // already, so it makes the glass itself, changing with it.
-        val own = remember(bmp, frosted == null) { bmp?.takeIf { frosted == null }?.let(::plateTinted) }
+        val own = remember(bmp, frosted == null) { bmp?.takeIf { frosted == null }?.let { plateTinted(it) } }
         Canvas(Modifier.fillMaxSize()) {
             val film = cover()
             // On the top row, the film alone through the window: nothing of Compose's full-screen.
@@ -369,8 +369,8 @@ private fun Pictures(
         modifier = Modifier.fillMaxSize(),
         label = "glass",
     ) { (frost, _) ->
-        val glass = remember(frost) { frost?.let(::plateTinted) }
-        val moved = remember(filmGlass) { filmGlass?.let(::plateTinted) }
+        val glass = remember(frost) { frost?.let { plateTinted(it) } }
+        val moved = remember(filmGlass) { filmGlass?.let { plateTinted(it) } }
         Canvas(Modifier.fillMaxSize()) {
             val g = gridGlass()
             if (g < 0.01f) return@Canvas
@@ -388,7 +388,7 @@ private fun Pictures(
  *
  * Under it, while a film moves, the film's plate ([film]): a film under the window cannot be
  * blurred, so a small key frame of it, frosted, a few seconds old (LiveWallpaper), lies
- * [FILM_FROST] of the way over the film, and a smoke tint and the lit edge over both. The film
+ * [SHELF_FROST] of the way over the film, and a smoke tint and the lit edge over both. The film
  * shows through moving, so the frame's lag reads as the glass's softness. With no [film] (an
  * input's picture) only the smoke and the edge. Drawn only as the plate
  * moves or a new frame fades in, every [GLASS_EVERY_MS]: the film plays with Compose all but still.
@@ -430,7 +430,7 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
         if (glass == null || plate == null || screen == Size.Zero || filmPlate) return null
         val size = screen
         return withContext(Dispatchers.Default) {
-            bakePlate(plateTinted(glass), size, plate, with(density) { PlateCorner.toPx() }, with(density) { 1.2.dp.toPx() })
+            bakePlate(plateTinted(glass, ShelfTint), size, plate, with(density) { PlateCorner.toPx() }, 0f, edge = false)
         }
     }
     val top by produceState<ImageBitmap?>(null, shown, plate, screen) { value = baked(shown) }
@@ -449,7 +449,7 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
             filmBottom = null
             return@LaunchedEffect
         }
-        val baked = withContext(Dispatchers.Default) { bakePlate(plateTinted(film), screen, plate, with(density) { PlateCorner.toPx() }, 0f, edge = false) }
+        val baked = withContext(Dispatchers.Default) { bakePlate(plateTinted(film, ShelfTint), screen, plate, with(density) { PlateCorner.toPx() }, 0f, edge = false) }
         // Not on screen: the new frame simply takes over.
         if (filmTop == null || cover() < 0.01f) {
             filmTop = baked
@@ -482,16 +482,7 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
             val r = plate.translate(0f, -scroll() - lift()).inflate(PlateSwell.toPx() * smooth((p / 0.55f).coerceIn(0f, 1f)))
             val t = filmSwap.value
             val under = filmBottom
-            // The old frame whole under the new, both in one layer laid over the film at FILM_FROST.
-            if (frame != null && t < 1f && under != null) {
-                frostPaint.alpha = FILM_FROST * base
-                drawContext.canvas.saveLayer(r, frostPaint)
-                drawBaked(under, r, 1f)
-                drawBaked(frame, r, t)
-                drawContext.canvas.restore()
-            } else if (frame != null) {
-                drawBaked(frame, r, FILM_FROST * base)
-            }
+            drawFrostedShelf(frame, under, t, r, base, frostPaint)
             drawBaked(edge, r, base)
         }
 
@@ -504,10 +495,27 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
         if (alpha < 0.01f) return@Canvas
         val grow = PlateSwell.toPx() * (1f - rest)
         val r = plate.translate(0f, -scroll() - lift()).inflate(grow)
-        val t = swap.value
-        val below = bottom.takeIf { under != null }
-        if (t < 1f) below?.let { drawBaked(it, r, alpha) }
-        top?.let { drawBaked(it, r, if (below != null) alpha * t else alpha) }
+        drawFrostedShelf(top, bottom.takeIf { under != null }, swap.value, r, alpha, frostPaint)
+        edge?.let { drawBaked(it, r, alpha) }
+    }
+}
+
+/** Crossfade inside one translucent layer so the wallpaper stays visible during a swap. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFrostedShelf(
+    top: ImageBitmap?, bottom: ImageBitmap?, mix: Float, at: Rect, visibility: Float,
+    paint: androidx.compose.ui.graphics.Paint,
+) {
+    val opacity = SHELF_FROST * visibility
+    when {
+        top == null -> bottom?.let { drawBaked(it, at, opacity) }
+        bottom == null || mix >= 1f -> drawBaked(top, at, opacity)
+        else -> {
+            paint.alpha = opacity
+            drawContext.canvas.saveLayer(at, paint)
+            drawBaked(bottom, at, 1f)
+            drawBaked(top, at, mix)
+            drawContext.canvas.restore()
+        }
     }
 }
 
@@ -527,14 +535,13 @@ private fun smokeGlass(color: Int): ImageBitmap =
     android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
         .apply { eraseColor(color) }.asImageBitmap()
 
-/** How much of the film plate is its frosted key frame; the rest is the film itself, moving. */
-private const val FILM_FROST = 0.55f
+/** Blend the blurred sample with the actual wallpaper so detail still shows through. */
+private const val SHELF_FROST = 0.46f
 
 /**
- * The film plate's smoke: a little black, so the tiles keep their contrast over a bright film.
- * Deeper since the film is not shaded (18% before): the shade had darkened the film under it too.
+ * A light neutral shade keeps contrast on bright scenes while letting the sampled colours through.
  */
-private val FILM_SMOKE = android.graphics.Color.argb(72, 0, 0, 0)
+private val FILM_SMOKE = android.graphics.Color.argb(38, 13, 18, 24)
 
 /**
  * With no frosted frame under it (Wallpapers.filmGlassless): a milky white veil, not smoke. Black
@@ -548,7 +555,7 @@ private val FILM_SMOKE_ALONE = android.graphics.Color.argb(38, 255, 255, 255)
 private const val FILM_SWAP_MS = 700
 
 /** The Liquid Glass plate under the top row: how far it reaches past the tiles, and its corners. */
-val PlatePadH = 26.dp
+val PlatePadH = 20.dp
 val PlatePadV = 20.dp
 private val PlateCorner = 32.dp
 
@@ -566,10 +573,18 @@ private val PlateTint = floatArrayOf(
     0f, 0f, 0f, 1f, 0f,
 )
 
+/** The shelf keeps more of the wallpaper's local colour than the grid glass. */
+private val ShelfTint = floatArrayOf(
+    0.9f, 0f, 0f, 0f, 22f,
+    0f, 0.9f, 0f, 0f, 22f,
+    0f, 0f, 0.9f, 0f, 22f,
+    0f, 0f, 0f, 1f, 0f,
+)
+
 /** The glass picture with the plate's tint applied ahead of time, so the plate is one plain draw. */
-private fun plateTinted(src: ImageBitmap): ImageBitmap {
+private fun plateTinted(src: ImageBitmap, tint: FloatArray = PlateTint): ImageBitmap {
     val out = src.asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, true)
-    val paint = android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(PlateTint) }
+    val paint = android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(tint) }
     android.graphics.Canvas(out).drawBitmap(src.asAndroidBitmap(), 0f, 0f, paint)
     return out.frozen().asImageBitmap()
 }
@@ -634,7 +649,7 @@ private fun darkened(src: ImageBitmap, alpha: Float): ImageBitmap {
 
 /**
  * The large clock, as on the lock screen: the date (in Chinese, with the lunar one) over the time
- * in heavy digits, and under it the weather, the city it is for (issue #59) and today's high and
+ * in display digits, and under it the weather, the city it is for (issue #59) and today's high and
  * low. Left or right, the three lines share one edge, the tiles' edge. Each line's box is its
  * capitals' height ([capBox]), so the gaps between them are the gaps a reader sees. A soft shadow
  * keeps them readable on bright photos. The clock screensaver shows the same.
@@ -652,7 +667,7 @@ fun ShelfClock(
     away: Boolean = false,
 ) {
     val drift = heldDrift(saving, now)
-    val shadow = Shadow(Color.Black.copy(alpha = 0.28f), Offset(0f, 2f), blurRadius = 18f)
+    val shadow = Shadow(Color.Black.copy(alpha = 0.32f), Offset(0f, 2f), blurRadius = 12f)
     // The Chinese calendar's date and the weather's details in white too, only lighter in weight:
     // dimmed, they faded into an unshaded film (the owner, Xiaomi MiTV-MFTR0).
     val second = SpanStyle(fontWeight = FontWeight.W500)
